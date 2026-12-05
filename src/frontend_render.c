@@ -11,6 +11,14 @@ static unsigned int frame_width = 0;
 static unsigned int frame_height = 0;
 static float aspect_ratio = 0.0f;
 
+// false = fenêtre et renderer prêtés par un autre programme (le menu) : on n'y touche pas à la fin
+static bool owns_window = false;
+
+// logical presentation du renderer avant le jeu, remise par frontend_render_end_game
+static int saved_logical_w = 0;
+static int saved_logical_h = 0;
+static SDL_RendererLogicalPresentation saved_logical_mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+
 //init the sdl window and renderer context, it check for errors and log them if any
 bool frontend_render_SDLinit(void) {
 
@@ -33,7 +41,44 @@ bool frontend_render_SDLinit(void) {
     
     SDL_SetRenderVSync(renderer, 1);
 
+    owns_window = true;
     return true;
+}
+
+bool frontend_render_attach(SDL_Renderer *rd)
+{
+    if (!rd) {
+        SDL_Log("frontend_render_attach: renderer is NULL");
+        return false;
+    }
+
+    renderer = rd;
+    window = SDL_GetRenderWindow(rd);
+    owns_window = false;
+    return window != NULL;
+}
+
+void frontend_render_begin_game(void)
+{
+    if (!renderer)
+        return;
+
+    SDL_GetRenderLogicalPresentation(renderer, &saved_logical_w, &saved_logical_h, &saved_logical_mode);
+    SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    SDL_SetRenderVSync(renderer, 1);   // le rythme du jeu (60 fps) suit le vsync
+}
+
+void frontend_render_end_game(void)
+{
+    if (texture) SDL_DestroyTexture(texture);
+    texture = NULL;
+    frame_width = 0;
+    frame_height = 0;
+
+    if (!renderer)
+        return;
+
+    SDL_SetRenderLogicalPresentation(renderer, saved_logical_w, saved_logical_h, saved_logical_mode);
 }
 
 
@@ -189,12 +234,18 @@ void frontend_render_present(bool debug, double fps)
 
 void frontend_render_deinit(void)
 {
-    if (texture)  SDL_DestroyTexture(texture);
-    if (renderer) SDL_DestroyRenderer(renderer);
-    if (window)   SDL_DestroyWindow(window);
-    texture  = NULL;
+    if (texture) SDL_DestroyTexture(texture);
+    texture = NULL;
+    frame_width = 0;
+    frame_height = 0;
+
+    if (owns_window) {
+        if (renderer) SDL_DestroyRenderer(renderer);
+        if (window)   SDL_DestroyWindow(window);
+        SDL_Quit();
+    }
     renderer = NULL;
     window   = NULL;
-    SDL_Quit();
+    owns_window = false;
 }
 

@@ -31,7 +31,8 @@ bool frontend_SDL_audio_init(int freq)
 
 void frontend_SDL_audio_deinit(void)
 {
-    SDL_DestroyAudioStream(stream);
+    SDL_DestroyAudioStream(stream);   // NULL accepté
+    stream = NULL;                    // sinon audio_sample_batch écrirait dans un stream détruit
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
