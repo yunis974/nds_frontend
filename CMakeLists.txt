@@ -49,20 +49,31 @@ endif()
 # SDL3::SDL3 pointe vers la version partagée ou statique selon ce qui existe
 
 # ---------------------------------------------------------------------------
-# Exécutable
+# Bibliothèque nds_frontend : tout sauf main.c. C'est elle que le menu
+# (PemuOS_interface) utilise, via include/frontend_game.h.
+# CMAKE_CURRENT_SOURCE_DIR (et pas CMAKE_SOURCE_DIR) pour que ça marche aussi
+# quand ce projet est inclus avec add_subdirectory.
 # ---------------------------------------------------------------------------
-file(GLOB_RECURSE NDS_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/*.c)
+file(GLOB_RECURSE NDS_LIB_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
+list(FILTER NDS_LIB_SOURCES EXCLUDE REGEX ".*/src/main\\.c$")
 
-add_executable(nds-frontend ${NDS_SOURCES})
+add_library(nds_frontend STATIC ${NDS_LIB_SOURCES})
 
-target_include_directories(nds-frontend PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_include_directories(nds_frontend PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
-target_link_libraries(nds-frontend PRIVATE
+target_link_libraries(nds_frontend PUBLIC
     libretro_api
     SDL3::SDL3
     ${CMAKE_DL_LIBS}    # dlopen / dlsym pour charger le core
 )
 
+target_compile_options(nds_frontend PRIVATE -Wall -Wextra)
+
+# ---------------------------------------------------------------------------
+# Exécutable autonome (test sans le menu) : nds-frontend <core.so> <rom>
+# ---------------------------------------------------------------------------
+add_executable(nds-frontend ${CMAKE_CURRENT_SOURCE_DIR}/src/main.c)
+target_link_libraries(nds-frontend PRIVATE nds_frontend)
 target_compile_options(nds-frontend PRIVATE -Wall -Wextra)
 
 install(TARGETS nds-frontend RUNTIME DESTINATION bin)

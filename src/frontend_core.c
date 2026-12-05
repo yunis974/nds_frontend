@@ -59,7 +59,7 @@ static const struct symbol_entry retro_symbols[] = {
     {"retro_set_input_poll", (void **)&core_set_input_poll},
     {"retro_set_input_state", (void **)&core_set_input_state},
     {"retro_serialize_size", (void **)&core_serialize_size},
-    {"retro_serialize_size", (void **)&core_serialize},
+    {"retro_serialize", (void **)&core_serialize},
     {"retro_unserialize", (void **)&core_unserialize},
     {"retro_get_memory_data", (void **)&core_get_memory_data},
     {"retro_get_memory_size", (void **)&core_get_memory_size},
@@ -175,6 +175,9 @@ bool frontend_core_load_game(const char *rom_path)
         return false;
     }
 
+    // une seule ROM à la fois : on décharge la précédente (le core reste chargé)
+    frontend_core_unload_game();
+
     FILE *file = fopen(rom_path, "rb");
     if (!file)
     {
@@ -237,7 +240,12 @@ void frontend_core_run(void)
         core_run();
 }
 
-void frontend_core_unload(void)
+bool frontend_core_game_loaded(void)
+{
+    return game_loaded;
+}
+
+void frontend_core_unload_game(void)
 {
     if (game_loaded) {
         core_unload_game();
@@ -245,6 +253,11 @@ void frontend_core_unload(void)
     }
     free(rom_data);           // free(NULL) ne fait rien, pas besoin de vérifier
     rom_data = NULL;
+}
+
+void frontend_core_unload(void)
+{
+    frontend_core_unload_game();
 
     if (core_loaded) {
         core_deinit();
@@ -269,6 +282,7 @@ struct retro_system_av_info * get_avinfo()
 
 bool frontend_core_load_save(void)
 {
+    // TODO : chemin codé en dur, à déduire de la ROM comme pour la SRAM (voir frontend_game.c)
     char *savestatel = "/home/yunis/nds_frontend/savefiles/new-super-mario-bros.sav";
 
 
@@ -282,53 +296,57 @@ bool frontend_core_load_save(void)
 		void *saveblob = malloc(core_serialize_size());
 		size_t rdb = fread(saveblob, 1, core_serialize_size(), fd);
         
-		if (core_unserialize(saveblob, rdb))
+        fclose(fd);
+		bool ok = core_unserialize(saveblob, rdb);
+        free(saveblob);
+		if (!ok)
         {
             SDL_Log("Failed to load savestate, core returned error");
             return false;
         }
-        fclose(fd);
-        free(saveblob);
 	}
 
     return true;
 }
 
-bool frontend_core_load_sram()
+// Copie le fichier .sav dans la SRAM du core. À appeler juste après frontend_core_load_game.
+bool frontend_core_load_sram(const char *path)
 {
-    char * path = "/home/yunis/nds_frontend/savefiles/Legend of Zelda, The - Spirit Tracks (USA, Australia) (En,Fr,Es).sav";
     void  *mem  = core_get_memory_data(RETRO_MEMORY_SAVE_RAM);
     size_t size = core_get_memory_size(RETRO_MEMORY_SAVE_RAM);
-    if (!mem || size == 0)
+    if (!path || !mem || size == 0)
         return false;
 
     FILE *f = fopen(path, "rb");
     if (!f)
-        return false;  
+        return false;   // normal pour un jeu jamais sauvegardé
 
-    size_t rd = fread(mem, 1, size, f); 
+    size_t rd = fread(mem, 1, size, f);
     fclose(f);
 
-    printf("SRAM: loaded %zu / %zu bytes\n", rd, size);
-
+    SDL_Log("SRAM: loaded %zu / %zu bytes from %s", rd, size, path);
     return true;
 }
 
-void frontend_core_save_sram()
+// Écrit la SRAM du core dans le fichier .sav. À appeler avant de décharger le jeu.
+void frontend_core_save_sram(const char *path)
 {
-    char * path = "/home/yunis/nds_frontend/savefiles/Legend of Zelda, The - Spirit Tracks (USA, Australia) (En,Fr,Es).sav";
+    if (!game_loaded || !path)
+        return;
+
     void  *mem  = core_get_memory_data(RETRO_MEMORY_SAVE_RAM);
     size_t size = core_get_memory_size(RETRO_MEMORY_SAVE_RAM);
     if (!mem || size == 0)
         return;
 
     FILE *f = fopen(path, "wb");
-    if (!f)
-        return;  
+    if (!f) {
+        SDL_Log("SRAM: cannot write %s", path);
+        return;
+    }
 
-    size_t wd = fwrite(mem, 1, size, f); 
+    size_t wd = fwrite(mem, 1, size, f);
     fclose(f);
 
-    printf("SRAM: saved %zu / %zu bytes\n", wd, size);
-
+    SDL_Log("SRAM: saved %zu / %zu bytes to %s", wd, size, path);
 }
