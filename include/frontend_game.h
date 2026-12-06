@@ -36,6 +36,7 @@ void frontend_game_shutdown(void);
 
 bool frontend_game_is_running(void);
 
+
 #ifdef __cplusplus
 }
 #endif

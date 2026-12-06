@@ -12,19 +12,44 @@
 static bool running = false;
 static char loaded_core[PATH_MAX];   // chemin du core actuellement chargé ("" = aucun)
 static char sram_path[PATH_MAX];
+static int targetfps;
+static uint64_t time0 = 0;
+static int frames = 0;
+static double fps = 0.0f;
+static SDL_Renderer *g_renderer;
+
+
+//fonction pour que le framerate soit enfin a genre 59 jsplus cmb jvais me tuer j'ai besoin d'aide fuck le cpp mais j'aime bien en mm temps, ya des voix dans ma tete
+static void frontend_game_get_target_fps(void)
+{
+    double frame_per_second = get_avinfo()->timing.fps;
+    double samples_rate = get_avinfo()->timing.sample_rate;
+    int bytesPerFrame = (int)(samples_rate / frame_per_second) * 2 * sizeof(int16_t);
+    targetfps = bytesPerFrame * 3;
+
+}
+
+
 
 // "/roms/Mario Kart.nds" -> "$PEMU_SAVE_DIR/Mario Kart.sav" ou "/roms/Mario Kart.sav"
 static void make_sram_path(const char *rom_path, char *out, size_t out_size)
 {
+    //on check a partir de la rom_path si ya un / , dcp si c un path ou juste le fichier .nds
     const char *slash = strrchr(rom_path, '/');
+    //si c juste un nom de fichier bah le nom c direct le path, sinon on pointe sur le / + 1 pour avoir le nom du fichier
     const char *name  = slash ? slash + 1 : rom_path;
 
-    // nom de la ROM sans l'extension
+    // nom de la ROM sans l'extension,
     size_t name_len = strlen(name);
     const char *dot = strrchr(name, '.');
+    //ici on degage juste le .nds ou autre plus tard si on a eu la fois de faire d'autre console mdr
     if (dot && dot != name)
-        name_len = (size_t)(dot - name);
+    {
+         name_len = (size_t)(dot - name);
+    }
+       
 
+    //ici on get si on a une var d'environement pour save no jeux, utile surtout sur le pi
     const char *save_dir = getenv("PEMU_SAVE_DIR");
     if (save_dir && save_dir[0]) {
         snprintf(out, out_size, "%s/%.*s.sav", save_dir, (int)name_len, name);
@@ -45,7 +70,10 @@ static bool ensure_core(const char *core_path)
     }
 
     if (!frontend_core_load(core_path))
+    {
         return false;
+    }
+        
 
     snprintf(loaded_core, sizeof(loaded_core), "%s", core_path);
     return true;
@@ -54,24 +82,34 @@ static bool ensure_core(const char *core_path)
 bool frontend_game_start(SDL_Renderer *renderer, const char *core_path, const char *rom_path)
 {
     if (running)
+    {
         frontend_game_stop();
-
+    }
+        
     if (renderer && !frontend_render_attach(renderer))
+    {   
         return false;
+    }
 
-    if (!frontend_render_get_renderer()) {
+    g_renderer = renderer;
+        
+
+    if (!frontend_render_get_renderer())
+    {
         SDL_Log("frontend_game_start: no renderer (call frontend_render_SDLinit or pass one)");
         return false;
     }
 
-    if (!ensure_core(core_path)) {
+    if (!ensure_core(core_path)) 
+    {
         SDL_Log("Failed to load core: %s", core_path);
         return false;
     }
 
     frontend_render_begin_game();
 
-    if (!frontend_core_load_game(rom_path)) {
+    if (!frontend_core_load_game(rom_path)) 
+    {
         SDL_Log("Failed to load game: %s", rom_path);
         frontend_render_end_game();
         return false;
@@ -79,11 +117,19 @@ bool frontend_game_start(SDL_Renderer *renderer, const char *core_path, const ch
 
     make_sram_path(rom_path, sram_path, sizeof(sram_path));
     if (!frontend_core_load_sram(sram_path))
+    {
         SDL_Log("No SRAM loaded (%s)", sram_path);
+    }
+        
 
     // Pas de son = on joue quand même (utile sur le Pi tant que l'audio n'est pas réglé)
     if (!frontend_SDL_audio_init((int)get_avinfo()->timing.sample_rate))
+    {
         SDL_Log("Audio init failed, playing without sound");
+    }
+
+    frontend_game_get_target_fps();
+        
 
     frontend_input_init(frontend_render_get_window());
 
@@ -96,8 +142,20 @@ void frontend_game_frame(bool show_fps)
     if (!running)
         return;
 
-    frontend_core_run();
-    frontend_render_present(show_fps, get_avinfo()->timing.fps);
+    while (SDL_GetAudioStreamQueued(frontend_audio_get_stream()) < targetfps)
+    {
+        frontend_core_run();
+        frames++;
+        uint64_t time_now = SDL_GetTicksNS();
+        if (time_now - time0 >= SDL_NS_PER_SECOND)
+        {
+            fps = frames * (double)SDL_NS_PER_SECOND / (double)(time_now - time0);
+            frames = 0;
+            time0 = time_now;
+        }
+
+    }
+    frontend_render_present(show_fps, fps);
 }
 
 void frontend_game_stop(void)

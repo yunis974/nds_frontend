@@ -16,6 +16,8 @@ size_t audio_sample_batch(const int16_t *data, size_t frames);
 
 void frontend_audio_update_rate(void);
 
+SDL_AudioStream* frontend_audio_get_stream(void);
+
 #ifdef __cplusplus
 }
 #endif

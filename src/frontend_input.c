@@ -37,6 +37,7 @@ static const SDL_Scancode s_keymap[] = {
 // ---------------------------------------------------------------------------
 
 // Convertit une coordonnée en pixels [0, size] vers l'échelle libretro [-32767, 32767]
+//ce truc marche moyen btw c pour la souris mais c frauduleux
 static int16_t to_libretro_coord(float pos, int size)
 {
     if (size <= 0)

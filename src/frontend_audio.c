@@ -53,4 +53,7 @@ size_t audio_sample_batch(const int16_t *data, size_t frames)
     return frames;
 }
 
-
+SDL_AudioStream* frontend_audio_get_stream(void)
+{
+    return stream;
+}
