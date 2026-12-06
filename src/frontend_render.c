@@ -11,6 +11,7 @@ static unsigned int frame_width = 0;
 static unsigned int frame_height = 0;
 static float aspect_ratio = 0.0f;
 
+
 // false = fenêtre et renderer prêtés par un autre programme (le menu) : on n'y touche pas à la fin
 static bool owns_window = false;
 
@@ -65,7 +66,7 @@ void frontend_render_begin_game(void)
 
     SDL_GetRenderLogicalPresentation(renderer, &saved_logical_w, &saved_logical_h, &saved_logical_mode);
     SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-    SDL_SetRenderVSync(renderer, 1);   // le rythme du jeu (60 fps) suit le vsync
+    SDL_SetRenderVSync(renderer, 1);   // le rythme du jeu (59.8 quelque chose fps *jsplus les gars anyway au moment ou j'ecris ça les fps sont mm pas mit a jour on se fait pranker) suit le vsync
 }
 
 void frontend_render_end_game(void)
@@ -156,7 +157,7 @@ bool frontend_render_set_geometry(const struct retro_game_geometry *geom)
 }
 
 
-
+/*En gros le core il genere une frame dans le pointeur data, nous en le colle sur un rectangle et on l'envoie a l'ecran, yo srx c si con que ça afficher dequoi a l'ecran T_T*/
 void frontend_render_video_refresh(const void *data, unsigned int width, unsigned int height, size_t pitch)
 {
     if (!data)
@@ -213,6 +214,8 @@ void frontend_render_present(bool debug, double fps)
 
        SDL_RenderTexture(renderer, texture, &src, &dst);
     }
+
+
 
     if(debug)
     {

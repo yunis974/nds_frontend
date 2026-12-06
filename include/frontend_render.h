@@ -34,7 +34,7 @@ void frontend_render_video_refresh(const void *data, unsigned int width, unsigne
 void frontend_render_present(bool debug, double fps);
 
 // Détruit la texture du jeu. Détruit aussi fenêtre + renderer et quitte SDL
-// seulement en mode autonome.
+// seulement en mode autonome. //pas depuis l'interface dcp
 void frontend_render_deinit(void);
 
 #ifdef __cplusplus
