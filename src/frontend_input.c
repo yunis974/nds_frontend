@@ -33,6 +33,40 @@ static const SDL_Scancode s_keymap[] = {
 #define KEYMAP_SIZE (sizeof(s_keymap) / sizeof(s_keymap[0]))
 
 // ---------------------------------------------------------------------------
+// Correspondance bouton libretro -> bouton manette
+// SDL nomme les boutons par leur POSITION (sud, est...), pas par la lettre écrite
+// dessus : la disposition DS (A à droite, B en bas) est donc respectée sur toutes
+// les manettes, Xbox, PlayStation ou Switch.
+// -1 = pas de bouton.
+// ---------------------------------------------------------------------------
+
+static const int s_padmap[] = {
+    [RETRO_DEVICE_ID_JOYPAD_B]      = SDL_GAMEPAD_BUTTON_SOUTH,
+    [RETRO_DEVICE_ID_JOYPAD_Y]      = SDL_GAMEPAD_BUTTON_WEST,
+    [RETRO_DEVICE_ID_JOYPAD_SELECT] = SDL_GAMEPAD_BUTTON_BACK,
+    [RETRO_DEVICE_ID_JOYPAD_START]  = SDL_GAMEPAD_BUTTON_START,
+    [RETRO_DEVICE_ID_JOYPAD_UP]     = SDL_GAMEPAD_BUTTON_DPAD_UP,
+    [RETRO_DEVICE_ID_JOYPAD_DOWN]   = SDL_GAMEPAD_BUTTON_DPAD_DOWN,
+    [RETRO_DEVICE_ID_JOYPAD_LEFT]   = SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+    [RETRO_DEVICE_ID_JOYPAD_RIGHT]  = SDL_GAMEPAD_BUTTON_DPAD_RIGHT,
+    [RETRO_DEVICE_ID_JOYPAD_A]      = SDL_GAMEPAD_BUTTON_EAST,
+    [RETRO_DEVICE_ID_JOYPAD_X]      = SDL_GAMEPAD_BUTTON_NORTH,
+    [RETRO_DEVICE_ID_JOYPAD_L]      = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+    [RETRO_DEVICE_ID_JOYPAD_R]      = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER,
+    [RETRO_DEVICE_ID_JOYPAD_L2]     = -1,
+    [RETRO_DEVICE_ID_JOYPAD_R2]     = -1,
+    [RETRO_DEVICE_ID_JOYPAD_L3]     = -1,
+    [RETRO_DEVICE_ID_JOYPAD_R3]     = -1,
+};
+
+#define PADMAP_SIZE (sizeof(s_padmap) / sizeof(s_padmap[0]))
+
+// Stick gauche : au-delà de ce seuil (sur 32767), il compte comme la croix
+#define STICK_DEADZONE 16000
+
+static SDL_Gamepad *s_pad = NULL;   // manette utilisée pendant cette image (NULL = aucune)
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
@@ -50,13 +84,58 @@ static int16_t to_libretro_coord(float pos, int size)
     return (int16_t)(norm * 65534.0f - 32767.0f);
 }
 
-static bool joypad_pressed(unsigned id)
+static bool key_pressed(unsigned id)
 {
     if (!s_keys || id >= KEYMAP_SIZE)
         return false;
 
     SDL_Scancode sc = s_keymap[id];
     return sc != SDL_SCANCODE_UNKNOWN && s_keys[sc];
+}
+
+static bool pad_pressed(unsigned id)
+{
+    if (!s_pad || id >= PADMAP_SIZE || s_padmap[id] < 0)
+        return false;
+
+    if (SDL_GetGamepadButton(s_pad, (SDL_GamepadButton)s_padmap[id]))
+        return true;
+
+    // Le stick gauche marche aussi comme la croix
+    switch (id) {
+    case RETRO_DEVICE_ID_JOYPAD_UP:    return SDL_GetGamepadAxis(s_pad, SDL_GAMEPAD_AXIS_LEFTY) < -STICK_DEADZONE;
+    case RETRO_DEVICE_ID_JOYPAD_DOWN:  return SDL_GetGamepadAxis(s_pad, SDL_GAMEPAD_AXIS_LEFTY) >  STICK_DEADZONE;
+    case RETRO_DEVICE_ID_JOYPAD_LEFT:  return SDL_GetGamepadAxis(s_pad, SDL_GAMEPAD_AXIS_LEFTX) < -STICK_DEADZONE;
+    case RETRO_DEVICE_ID_JOYPAD_RIGHT: return SDL_GetGamepadAxis(s_pad, SDL_GAMEPAD_AXIS_LEFTX) >  STICK_DEADZONE;
+    default:                           return false;
+    }
+}
+
+// Clavier OU manette
+static bool joypad_pressed(unsigned id)
+{
+    return key_pressed(id) || pad_pressed(id);
+}
+
+// Prend la première manette déjà ouverte (par exemple par le menu PemuOS).
+// Si aucune ne l'est (nds-frontend lancé seul), ouvre la première branchée.
+// Refait à chaque image : une manette branchée ou débranchée en jeu est prise en compte.
+static SDL_Gamepad *find_gamepad(void)
+{
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    if (!ids)
+        return NULL;
+
+    SDL_Gamepad *pad = NULL;
+    for (int i = 0; i < count && !pad; i++)
+        pad = SDL_GetGamepadFromID(ids[i]);    // NULL si pas ouverte
+
+    if (!pad && count > 0)
+        pad = SDL_OpenGamepad(ids[0]);
+
+    SDL_free(ids);
+    return pad;
 }
 
 // ---------------------------------------------------------------------------
@@ -66,12 +145,19 @@ static bool joypad_pressed(unsigned id)
 void frontend_input_init(SDL_Window *window)
 {
     s_window = window;
+
+    // Sans danger si c'est déjà fait (le menu PemuOS le fait aussi) : SDL compte les appels
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
+        SDL_Log("frontend_input: pas de support manette (%s)", SDL_GetError());
 }
 
 void frontend_input_poll(void)
 {
     // Clavier : SDL met ce tableau à jour pendant SDL_PollEvent (dans ta boucle principale)
     s_keys = SDL_GetKeyboardState(NULL);
+
+    // Manette : son état est aussi mis à jour pendant SDL_PollEvent
+    s_pad = find_gamepad();
 
     // Souris -> écran tactile
     float mx, my;

@@ -124,6 +124,19 @@ static bool env_cb(unsigned cmd, void *data)
 
 
 
+// retro_init + branchement des callbacks. Ordre imposé par libretro :
+// set_environment AVANT retro_init, les autres callbacks après.
+static void core_start(void)
+{
+    core_set_environment(env_cb);
+    core_init();
+    core_set_video_refresh(frontend_render_video_refresh);
+    core_set_audio_sample(audio_sample);
+    core_set_audio_sample_batch(audio_sample_batch);
+    core_set_input_poll(frontend_input_poll);
+    core_set_input_state(frontend_input_state);
+}
+
 bool frontend_core_load(const char *core_path)
 {
     if (!realpath(".", base_dir)) {
@@ -155,13 +168,7 @@ bool frontend_core_load(const char *core_path)
     core_get_system_info(&info);
     SDL_Log("Core: %s %s", info.library_name, info.library_version);
 
-    core_set_environment(env_cb);
-    core_init();
-    core_set_video_refresh(frontend_render_video_refresh);
-    core_set_audio_sample(audio_sample);
-    core_set_audio_sample_batch(audio_sample_batch);
-    core_set_input_poll(frontend_input_poll);
-    core_set_input_state(frontend_input_state);
+    core_start();
 
     core_loaded = true;
     return true;
@@ -250,6 +257,12 @@ void frontend_core_unload_game(void)
     if (game_loaded) {
         core_unload_game();
         game_loaded = false;
+
+        // melonDS DS plante si on charge un 2e jeu juste après retro_unload_game
+        // (crash dans UpdateRenderer, au changement de jeu depuis le menu).
+        // On remet le core à zéro, comme RetroArch : deinit puis init.
+        core_deinit();
+        core_start();
     }
     free(rom_data);           // free(NULL) ne fait rien, pas besoin de vérifier
     rom_data = NULL;
