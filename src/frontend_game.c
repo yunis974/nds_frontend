@@ -13,6 +13,7 @@ static bool running = false;
 static char loaded_core[PATH_MAX];   // chemin du core actuellement chargé ("" = aucun)
 static char sram_path[PATH_MAX];
 static int targetfps;
+#define MAX_RUNS_PER_FRAME 2   // images émulées max entre deux affichages (rattrapage)
 static uint64_t time0 = 0;
 static int frames = 0;
 static double fps = 0.0f;
@@ -142,8 +143,14 @@ void frontend_game_frame(bool show_fps)
     if (!running)
         return;
 
-    while (SDL_GetAudioStreamQueued(frontend_audio_get_stream()) < targetfps)
+    // On émule jusqu'à avoir assez de son d'avance, mais au plus MAX_RUNS_PER_FRAME
+    // images : sinon, si l'émulation est un peu lente (ou sans son : Queued = -1),
+    // on ne sort jamais de la boucle -> plus d'affichage, plus de manette, freeze.
+    int runs = 0;
+    while (runs < MAX_RUNS_PER_FRAME
+           && SDL_GetAudioStreamQueued(frontend_audio_get_stream()) < targetfps)
     {
+        runs++;
         frontend_core_run();
         frames++;
         uint64_t time_now = SDL_GetTicksNS();

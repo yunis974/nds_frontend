@@ -1,8 +1,9 @@
-#include <SDL3/SDL.h>       // SDL_Log
-#include <dlfcn.h>          // dlopen, dlsym, dlclose
-#include <stdio.h>          // fopen, fread, printf
-#include <stdlib.h>         // malloc, free
-#include <stdarg.h>         // va_list (pour le log)
+#include <SDL3/SDL.h>     
+#include <dlfcn.h>      
+#include <stdio.h>         
+#include <stdlib.h>        
+#include <stdarg.h>         
+#include <string.h>         
 #include "frontend_core.h"
 #include "frontend_render.h"
 #include "frontend_audio.h"
@@ -85,6 +86,102 @@ static void core_log(enum retro_log_level level, const char *fmt, ...)
 
 
 
+// ---------------------------------------------------------------------------
+// Profil de la DS (nom, langue, couleur, anniversaire)
+// melonDS DS demande ces réglages au frontend via RETRO_ENVIRONMENT_GET_VARIABLE.
+// On les lit dans des variables d'environnement (voir docs/ENV.md de PemuOS).
+// Variable absente : on ne répond pas et le core garde sa valeur par défaut.
+// ---------------------------------------------------------------------------
+#define DEFAULT_USERNAME "PemuOS"
+
+static const struct {
+    const char *core_key;   // nom de l'option côté melonDS DS
+    const char *env;        // variable d'environnement qui la remplit
+} firmware_env[] = {
+    { "melonds_firmware_language",       "PEMU_LANGUAGE" },        // en, fr, de, it, es, ja
+    { "melonds_firmware_favorite_color", "PEMU_FAVORITE_COLOR" },  // 0 à 15
+    { "melonds_firmware_birth_month",    "PEMU_BIRTH_MONTH" },     // 1 à 12
+    { "melonds_firmware_birth_day",      "PEMU_BIRTH_DAY" },       // 1 à 31
+};
+
+// ---------------------------------------------------------------------------
+// Options du core (format libretro V0, RETRO_ENVIRONMENT_SET_VARIABLES)
+// Le core envoie la liste de ses options : { "clé", "Description; défaut|autre|..." }.
+// IMPORTANT : si on refuse cette liste, melonDS DS ne lit plus du tout ses réglages
+// et tourne avec des valeurs de secours (rendu 3D sans thread -> ~20 ms/image en jeu).
+// On garde donc la valeur par défaut de chaque option pour la renvoyer dans GET_VARIABLE.
+// ---------------------------------------------------------------------------
+#define MAX_CORE_OPTIONS 256
+
+static struct {
+    char *key;
+    char *value;   // valeur par défaut (première de la liste)
+} core_options[MAX_CORE_OPTIONS];
+static size_t core_options_count = 0;
+
+static void core_options_clear(void)
+{
+    for (size_t i = 0; i < core_options_count; i++) {
+        free(core_options[i].key);
+        free(core_options[i].value);
+    }
+    core_options_count = 0;
+}
+
+static void core_options_set(const struct retro_variable *vars)
+{
+    core_options_clear();
+    for (; vars && vars->key && core_options_count < MAX_CORE_OPTIONS; vars++) {
+        if (!vars->value)
+            continue;
+        // "Description; défaut|autre" -> "défaut"
+        const char *start = strstr(vars->value, "; ");
+        start = start ? start + 2 : vars->value;
+        size_t len = strcspn(start, "|");
+
+        char *value = malloc(len + 1);
+        if (!value)
+            break;
+        memcpy(value, start, len);
+        value[len] = '\0';
+
+        core_options[core_options_count].key = strdup(vars->key);
+        core_options[core_options_count].value = value;
+        core_options_count++;
+    }
+    SDL_Log("Core options: %zu options enregistrées", core_options_count);
+}
+
+static const char *core_option_default(const char *key)
+{
+    for (size_t i = 0; i < core_options_count; i++)
+        if (strcmp(core_options[i].key, key) == 0)
+            return core_options[i].value;
+    return NULL;
+}
+
+static const char *firmware_option(const char *key)
+{
+    if (!key)
+        return NULL;
+
+    // "guess_username" : le core nous demande alors le nom via GET_USERNAME
+    if (strcmp(key, "melonds_firmware_username") == 0)
+        return "guess_username";
+
+    // Variable d'environnement PEMU_* : prioritaire
+    for (size_t i = 0; i < sizeof firmware_env / sizeof firmware_env[0]; i++) {
+        if (strcmp(key, firmware_env[i].core_key) == 0) {
+            const char *v = getenv(firmware_env[i].env);
+            if (v && v[0])
+                return v;
+        }
+    }
+
+    // Sinon : valeur par défaut annoncée par le core
+    return core_option_default(key);
+}
+
 static bool env_cb(unsigned cmd, void *data)
 {
     switch(cmd)
@@ -111,6 +208,32 @@ static bool env_cb(unsigned cmd, void *data)
         case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
             *(bool *)data = false;
             return true;
+
+        // Liste des options du core (on n'annonce que le format V0, le plus simple)
+        case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+            *(unsigned *)data = 0;
+            return true;
+
+        case RETRO_ENVIRONMENT_SET_VARIABLES:
+            core_options_set((const struct retro_variable *)data);
+            return true;
+
+        // Valeur d'une option : PEMU_* si définie, sinon défaut du core (voir firmware_option())
+        case RETRO_ENVIRONMENT_GET_VARIABLE: {
+            struct retro_variable *var = data;
+            const char *value = firmware_option(var->key);
+            if (!value)
+                return false;   // option non gérée : le core garde sa valeur par défaut
+            var->value = value;
+            return true;
+        }
+
+        // Nom de la console (10 caractères max, coupé par le core)
+        case RETRO_ENVIRONMENT_GET_USERNAME: {
+            const char *name = getenv("PEMU_USERNAME");
+            *(const char **)data = (name && name[0]) ? name : DEFAULT_USERNAME;
+            return true;
+        }
         default:
             SDL_Log("Unknown environment command: %u", cmd);
             return false;
@@ -264,7 +387,7 @@ void frontend_core_unload_game(void)
         core_deinit();
         core_start();
     }
-    free(rom_data);           // free(NULL) ne fait rien, pas besoin de vérifier
+    free(rom_data);           
     rom_data = NULL;
 }
 
@@ -277,9 +400,10 @@ void frontend_core_unload(void)
         core_loaded = false;
     }
     if (core_handle) {
-        dlclose(core_handle); // décharge le .so : après ça, tous les pointeurs de fonction sont invalides
+        dlclose(core_handle); // décharge le .so : après ça, tous les pointeurs de fonction sont invalides, ce qui causer le crash dcp
         core_handle = NULL;
     }
+    core_options_clear();
 }
 
 
@@ -295,7 +419,7 @@ struct retro_system_av_info * get_avinfo()
 
 bool frontend_core_load_save(void)
 {
-    // TODO : chemin codé en dur, à déduire de la ROM comme pour la SRAM (voir frontend_game.c)
+    
     char *savestatel = "/home/yunis/nds_frontend/savefiles/new-super-mario-bros.sav";
 
 
@@ -332,7 +456,7 @@ bool frontend_core_load_sram(const char *path)
 
     FILE *f = fopen(path, "rb");
     if (!f)
-        return false;   // normal pour un jeu jamais sauvegardé
+        return false;  
 
     size_t rd = fread(mem, 1, size, f);
     fclose(f);
